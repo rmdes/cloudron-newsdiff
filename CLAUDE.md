@@ -17,6 +17,10 @@ cloudron-newsdiff/
 
 ## Commands
 
+The Cloudron CLI (9.x) has no `cloudron build`. Build and push the image with
+Docker, then point the app at it. `<image>` is a repository you can push to,
+for example `docker.io/<user>/com.newsdiff.app`.
+
 ### First-time install
 
 ```bash
@@ -24,40 +28,41 @@ cloudron-newsdiff/
 git clone --recurse-submodules https://github.com/rmdes/cloudron-newsdiff.git
 cd cloudron-newsdiff
 
-# 2. Build the Docker image (pushes to your configured registry)
-cloudron build
+# 2. Build and push the image, tagged with time and commit
+TAG=<image>:$(date +%Y%m%d-%H%M%S)-$(git rev-parse --short=9 HEAD)
+docker build -t $TAG . && docker push $TAG
 
 # 3. Install on Cloudron
-cloudron install --image <registry>/<image>:<tag> --location <subdomain.yourdomain.com>
-```
-
-### Update an existing install
-
-```bash
-# 1. Build new image from current submodule
-cloudron build
-
-# 2. Find the app ID if you don't have it
-cloudron list
-
-# 3. Update the running app
-cloudron update --app <app-id> --image <registry>/<image>:<tag>
+cloudron install --image $TAG --location <subdomain.yourdomain.com>
 ```
 
 ### Update the app code (pull new commits from rmdes/newsdiff)
 
 ```bash
-# 1. Pull latest commits from the app repo into the submodule
-git submodule update --remote newsdiff
-
-# 2. Commit the pinned submodule bump
+# 1. Pin the submodule to the new app commit
+git -C newsdiff fetch origin && git -C newsdiff checkout <commit>
 git add newsdiff
-git commit -m "chore: update newsdiff to latest"
+git commit -m "chore: bump newsdiff to <short commit> (<what changed>)"
 git push
 
-# 3. Rebuild and redeploy
-cloudron build
-cloudron update --app <app-id> --image <registry>/<image>:<tag>
+# 2. Build, push and update the running app (cloudron list shows the app id)
+TAG=<image>:$(date +%Y%m%d-%H%M%S)-$(git rev-parse --short=9 HEAD)
+docker build -t $TAG . && docker push $TAG
+cloudron update --app <app-id> --image $TAG
+
+# 3. Check that it started
+cloudron logs --app <app-id> --lines 200 | grep -E "Migrations complete|Started feed poller"
+```
+
+### Maintenance on the running app
+
+```bash
+# Database
+cloudron exec --app <app-id> -- bash -c 'psql "$CLOUDRON_POSTGRESQL_URL"'
+
+# Re-judge stored diffs after a change to the noise filter (dry run; add --apply to write).
+# Always give --from-id: older diffs include one-off batches that must stay hidden.
+cloudron exec --app <app-id> -- bash -c 'cd /app/code && export DATABASE_URL="${DATABASE_URL:-$CLOUDRON_POSTGRESQL_URL}" REDIS_URL="${REDIS_URL:-$CLOUDRON_REDIS_URL}"; npx tsx scripts/recompute-boring.ts --from-id=<id>'
 ```
 
 ### Check current submodule version
